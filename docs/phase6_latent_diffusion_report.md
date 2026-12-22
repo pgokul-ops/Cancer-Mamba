@@ -57,3 +57,4 @@
 - **Compute & Latency:** Total Phase 6 units consumed = `1.36` units (`197.36 → 196.00`, well under `20.0`-unit cap). `4,000`-step diffusion training took `~87–91s/fold` (`90.8 MB` peak VRAM); DDIM-50 sampling took `~0.013–0.015 s/latent` (`50` NFE per sample); VAE decoding took `~0.021 s/volume`.
 - **Limitations:** One fixed generator seed per fold (`4000 + fold`); `A4` samples have no anchor patient and therefore cannot preserve individual patient contribution weights; DDIM-50 samples inherit the `8×` spatial smoothing of the frozen VAE decoder.
 - **Artifacts:** `runs/phase6_diffusion/` (`fold_{0..4}/diffusion_fold_*.pt`, `latents_a4_fold_*.pt`, `manifest_a4_x{2,4,8}.{json,csv}`, `phase6_summary.csv`, `phase6_bootstrap.json`), `runs/phase6_matrix/`, `runs/cumulative_summary.{csv,json}`, and PNG+PDF figures in `runs/phase6_diffusion/figures/`.
+

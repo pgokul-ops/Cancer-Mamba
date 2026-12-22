@@ -20,6 +20,11 @@ if [[ -d "runs/phase5_vae/fold_0" ]]; then
         [[ -d "$d" ]] && EXTRA_ITEMS+=("$d")
     done
 fi
+if [[ -d "runs/phase6_diffusion/fold_0" ]]; then
+    for f in runs/phase6_diffusion/fold_{0..4}/diffusion_fold_*.pt; do
+        [[ -f "$f" ]] && EXTRA_ITEMS+=("$f")
+    done
+fi
 tar -czf "${CODE_TAR}" \
     --exclude='./data' \
     --exclude='./runs' \

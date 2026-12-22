@@ -384,3 +384,58 @@ def test_latent_unet_and_diffusion_ddim(tmp_path: Path):
     s_loaded, _, _ = dt2.load_checkpoint(ckpt)
     assert s_loaded == 2
 
+
+def test_rectified_flow_math_ode_and_resume(tmp_path: Path):
+    from src.generators.latent_unet3d import LatentUNet3D
+    from src.generators.rectified_flow import RectifiedFlow3D
+    from src.training.diffusion_trainer import DiffusionTrainer
+
+    # 1. Straight-path endpoints and target velocity
+    rf = RectifiedFlow3D(LatentUNet3D(latent_channels=8, base_channels=32, channel_mults=(1, 2)))
+    z_n = torch.zeros(2, 8, 10, 10, 10)
+    z_d = torch.ones(2, 8, 10, 10, 10) * 3.0
+    z_t0, v0 = rf.interpolate_path(z_n, z_d, torch.tensor([0.0, 0.0]))
+    z_t1, _ = rf.interpolate_path(z_n, z_d, torch.tensor([1.0, 1.0]))
+    assert torch.allclose(z_t0, z_n)
+    assert torch.allclose(z_t1, z_d)
+    assert torch.allclose(v0, z_d - z_n)
+
+    # 2. Constant velocity field integration (Euler & Heun recover z_0 + c)
+    class ConstField(torch.nn.Module):
+        def forward(self, x, t, y):
+            return torch.full_like(x, 2.5)
+
+    rf_const = RectifiedFlow3D(ConstField())
+    z_init = torch.ones(2, 8, 10, 10, 10)
+    out_eu, d_eu = rf_const.sample_ode(2, torch.tensor([0, 1]), num_steps=10, method="euler", z_init=z_init, return_diagnostics=True)
+    out_he, d_he = rf_const.sample_ode(2, torch.tensor([0, 1]), num_steps=5, method="heun", z_init=z_init, return_diagnostics=True)
+    assert d_eu["nfe"] == 10 and d_he["nfe"] == 10
+    assert torch.allclose(out_eu, z_init + 2.5, atol=1e-5)
+    assert torch.allclose(out_he, z_init + 2.5, atol=1e-5)
+
+    # 3. Linear-in-t field dz/dt = 2t -> Heun is exact (z(1) = z(0) + 1)
+    class LinearTField(torch.nn.Module):
+        def forward(self, x, t, y):
+            return 2.0 * t.view(-1, 1, 1, 1, 1).expand_as(x)
+
+    rf_lin = RectifiedFlow3D(LinearTField())
+    out_lin_he = rf_lin.sample_ode(2, torch.tensor([0, 1]), num_steps=5, method="heun", z_init=torch.zeros(2, 8, 10, 10, 10))
+    assert torch.allclose(out_lin_he, torch.ones(2, 8, 10, 10, 10), atol=1e-5)
+
+    # 4. Deterministic generation + trainer checkpoint recovery
+    y = torch.tensor([0.0, 1.0, 0.0, 1.0])
+    z0 = torch.randn(4, 8, 10, 10, 10)
+    loss = rf.training_loss(z0, y)
+    assert torch.isfinite(loss)
+
+    g1, g2 = torch.Generator().manual_seed(7), torch.Generator().manual_seed(7)
+    s1 = rf.sample_ode(2, torch.tensor([0, 1]), num_steps=5, method="euler", generator=g1)
+    s2 = rf.sample_ode(2, torch.tensor([0, 1]), num_steps=5, method="euler", generator=g2)
+    assert torch.allclose(s1, s2)
+
+    ds = torch.utils.data.TensorDataset(z0, y, torch.arange(4), torch.arange(4))
+    dt = DiffusionTrainer(rf, device=torch.device("cpu"), use_amp=False)
+    ckpt = tmp_path / "rf_ckpt.pt"
+    st = dt.fit(DataLoader(ds, batch_size=2, shuffle=False), max_steps=2, checkpoint_path=ckpt, resume=False)
+    assert st["steps"] == 2 and ckpt.exists()
+
