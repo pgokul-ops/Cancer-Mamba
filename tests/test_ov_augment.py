@@ -19,7 +19,11 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.experiments.run_baseline import validate_config
-from src.augmentation.conventional import Conventional3DAugmentor, IdentityAugmentor
+from src.augmentation.conventional import (
+    Conventional3DAugmentor,
+    IdentityAugmentor,
+    ReplicationControlAugmentor,
+)
 from src.augmentation.mixup import Mixup3D
 from src.data.dataset import OVAugmentDataset
 from src.data.manifest import (
@@ -36,6 +40,7 @@ from src.generators.base import (
     VAE3DAugmentorStub,
 )
 from src.models.tiny_cnn3d import TinyCNN3D, get_model_param_count
+from src.training.sampler import ResumableShuffleSampler
 from src.training.trainer import OVTrainer
 from src.utils.reproducibility import set_deterministic_seed
 
@@ -192,4 +197,47 @@ def test_config_validation():
     for cfg_name in ["baseline_a0.yaml", "smoke_fold0.yaml", "conventional_a1.yaml"]:
         cfg = yaml.safe_load((REPO_ROOT / "configs" / cfg_name).read_text())
         validate_config(cfg)
+
+
+def test_shuffled_mid_epoch_resume_and_nested_a1_a0r(tmp_path: Path):
+    pi_path, sp_path = _create_synthetic_fixture(tmp_path)
+    entries = build_fold_manifest(pi_path, sp_path, val_folds=[0])
+
+    # A0-R zero-copy replication (2x, 4x, 8x)
+    rep = ReplicationControlAugmentor()
+    e2 = rep.expand_manifest_zero_copy(entries, 2)
+    e4 = rep.expand_manifest_zero_copy(entries, 4)
+    assert len([e for e in e2 if e.split == "train"]) == 20
+    assert len([e for e in e4 if e.split == "train"]) == 40
+    assert all(not e.is_synthetic for e in e4)
+
+    # A1 nested manifest (2x subset of 4x subset of 8x)
+    a1 = Conventional3DAugmentor()
+    n2 = a1.build_nested_manifest(entries, 2, aug_seed=1000)
+    n4 = a1.build_nested_manifest(entries, 4, aug_seed=1000)
+    n2_ids = [e.volume_id for e in n2 if e.split == "train"]
+    n4_ids = [e.volume_id for e in n4 if e.split == "train"]
+    assert n4_ids[:len(n2_ids)] == n2_ids
+
+    # Shuffled mid-epoch resume parity on CPU (dropout=0.0 isolates sampler+optimizer+cursor)
+    ds = OVAugmentDataset(entries, split="train", preload=True)
+    set_deterministic_seed(99)
+    m_unint = TinyCNN3D(dropout=0.0)
+    t_unint = OVTrainer(m_unint, device=torch.device("cpu"), use_amp=False)
+    l_unint = DataLoader(ds, batch_size=4, sampler=ResumableShuffleSampler(len(ds), base_seed=99))
+    t_unint.fit(l_unint, max_optimizer_steps=4, resume=False)
+
+    set_deterministic_seed(99)
+    m_res = TinyCNN3D(dropout=0.0)
+    t_res = OVTrainer(m_res, device=torch.device("cpu"), use_amp=False)
+    l_res = DataLoader(ds, batch_size=4, sampler=ResumableShuffleSampler(len(ds), base_seed=99))
+    ckpt = tmp_path / "shuf_ckpt.pt"
+    t_res.fit(l_res, max_optimizer_steps=4, checkpoint_path=ckpt, resume=False, stop_after_steps=2)
+    t_res.fit(l_res, max_optimizer_steps=4, checkpoint_path=ckpt, resume=True)
+
+    max_diff = max(
+        float((p1 - p2).abs().max().item())
+        for p1, p2 in zip(m_unint.parameters(), m_res.parameters())
+    )
+    assert max_diff == 0.0
 

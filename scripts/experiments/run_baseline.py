@@ -27,12 +27,14 @@ from src.augmentation.conventional import (
     Conventional3DAugmentor,
     IdentityAugmentor,
     OnlineTransformWrapper,
+    ReplicationControlAugmentor,
 )
 from src.augmentation.mixup import Mixup3D
 from src.data.dataset import OVAugmentDataset, resolve_cancer_mamba_root
 from src.data.manifest import build_fold_manifest, compute_manifest_checksum, save_manifest
 from src.evaluation.metrics import evaluate_predictions
 from src.models.tiny_cnn3d import TinyCNN3D, get_model_param_count
+from src.training.sampler import ResumableShuffleSampler
 from src.training.trainer import OVTrainer
 from src.utils.registry import append_registry_record, compute_config_hash
 from src.utils.reproducibility import collect_system_info, get_git_commit_hash, set_deterministic_seed
@@ -53,17 +55,20 @@ def build_augmentor(cfg: Dict[str, Any]):
     method = cfg["experiment"]["augmentation_method"]
     if method == "A0":
         return IdentityAugmentor()
+    if method == "A0-R":
+        return ReplicationControlAugmentor()
     if method == "A1":
         acfg = cfg.get("augmentation", {})
         return Conventional3DAugmentor(
-            p_flip_w=acfg.get("p_flip_w", 0.5),
-            p_flip_h=acfg.get("p_flip_h", 0.25),
-            max_rot_deg=acfg.get("max_rot_deg", 10.0),
-            max_shift_vox=acfg.get("max_shift_vox", 4.0),
-            gain_range=tuple(acfg.get("gain_range", [0.9, 1.1])),
-            bias_range=tuple(acfg.get("bias_range", [-0.05, 0.05])),
-            gamma_range=tuple(acfg.get("gamma_range", [0.9, 1.1])),
-            noise_std_max=acfg.get("noise_std_max", 0.02),
+            p_flip_w=acfg.get("p_flip_w", 0.0),
+            p_flip_h=acfg.get("p_flip_h", 0.0),
+            max_rot_deg=acfg.get("max_rot_deg", 8.0),
+            max_shift_vox=acfg.get("max_shift_vox", 3.0),
+            scale_range=tuple(acfg.get("scale_range", [0.95, 1.05])),
+            gain_range=tuple(acfg.get("gain_range", [0.92, 1.08])),
+            bias_range=tuple(acfg.get("bias_range", [-0.04, 0.04])),
+            gamma_range=tuple(acfg.get("gamma_range", [0.92, 1.08])),
+            noise_std_max=acfg.get("noise_std_max", 0.015),
         )
     if method == "A2":
         return IdentityAugmentor()
@@ -160,13 +165,14 @@ def main() -> None:
             val_folds=[val_fold],
             data_root=data_root,
         )
-        if mode == "offline" and method == "A1" and expansion > 1:
-            entries = augmentor.expand_fold_offline(
+        aug_seed = int(cfg["experiment"].get("aug_seed_base", 1000)) + int(val_fold)
+        if method == "A0-R" and expansion > 1:
+            entries = augmentor.expand_manifest_zero_copy(entries, expansion_factor=expansion)
+        elif mode == "offline" and method == "A1" and expansion > 1:
+            entries = augmentor.build_nested_manifest(
                 entries=entries,
                 expansion_factor=expansion,
-                out_dir=fold_dir / "augmented_volumes",
-                seed=fold_seed,
-                data_root=data_root,
+                aug_seed=aug_seed,
             )
 
         manifest_meta = save_manifest(entries, fold_dir, stem="manifest")
@@ -180,10 +186,12 @@ def main() -> None:
         train_ds = OVAugmentDataset(entries, split="train", transform=train_transform, data_root=data_root, preload=cfg["data"].get("preload", True))
         val_ds = OVAugmentDataset(entries, split="val", transform=None, data_root=data_root, preload=cfg["data"].get("preload", True))
 
+        train_sampler = ResumableShuffleSampler(len(train_ds), base_seed=fold_seed)
         train_loader = DataLoader(
             train_ds,
             batch_size=cfg["training"]["batch_size"],
-            shuffle=True,
+            sampler=train_sampler,
+            shuffle=False,
             num_workers=cfg["data"].get("num_workers", 0),
             pin_memory=cfg["data"].get("pin_memory", True) and device.type == "cuda",
         )

@@ -24,6 +24,7 @@ if str(REPO_ROOT) not in sys.path:
 from src.data.dataset import OVAugmentDataset, resolve_cancer_mamba_root
 from src.data.manifest import build_fold_manifest
 from src.models.tiny_cnn3d import TinyCNN3D
+from src.training.sampler import ResumableShuffleSampler
 from src.training.trainer import OVTrainer
 from src.utils.reproducibility import set_deterministic_seed
 
@@ -45,9 +46,11 @@ def main() -> None:
     train_ds = OVAugmentDataset(entries, split="train", preload=True, data_root=data_root)
     val_ds = OVAugmentDataset(entries, split="val", preload=True, data_root=data_root)
 
-    # Use shuffle=False so data order is 100% identical across uninterrupted vs resumed
-    train_loader_1 = DataLoader(train_ds, batch_size=4, shuffle=False)
-    train_loader_2 = DataLoader(train_ds, batch_size=4, shuffle=False)
+    # Use ResumableShuffleSampler so shuffled data order is preserved across resume
+    sampler_1 = ResumableShuffleSampler(len(train_ds), base_seed=4200)
+    sampler_2 = ResumableShuffleSampler(len(train_ds), base_seed=4200)
+    train_loader_1 = DataLoader(train_ds, batch_size=4, sampler=sampler_1, shuffle=False)
+    train_loader_2 = DataLoader(train_ds, batch_size=4, sampler=sampler_2, shuffle=False)
     val_loader = DataLoader(val_ds, batch_size=4, shuffle=False)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 

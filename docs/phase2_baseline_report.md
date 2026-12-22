@@ -28,3 +28,4 @@
 | **Peak VRAM** | `156.15 MB` | `157.58 MB` | `157.11 MB` |
 
 **Interpretation**: OV-Augment's A0 baseline (`0.5440` pooled OOF AUC, `0.6200` mean fold AUC) closely reproduces Cancer-Mamba Stage 7.1's T4 benchmark (`0.5613` pooled OOF AUC, `0.6185` mean fold AUC) under the same `seed * 100 + fold` seeding scheme. Both sit below the earlier Stage 2 local run (`0.7052` mean fold AUC) due to fold-seeding differences (`42` vs `4200 + fold`) and small-sample variance ($N=14\text{–}15$ per fold). We establish `0.5440` pooled OOF ROC-AUC (`0.6200` mean fold ROC-AUC) as the fixed-budget A0 baseline for OV-Augment.
+

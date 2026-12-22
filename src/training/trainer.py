@@ -154,13 +154,16 @@ class OVTrainer:
         while optimizer_step < target_steps:
             if resume_batch_cursor == 0:
                 epoch += 1
+            sampler = getattr(train_loader, "sampler", None)
+            if hasattr(sampler, "set_epoch_and_offset"):
+                bs = train_loader.batch_size or 1
+                sampler.set_epoch_and_offset(epoch, resume_batch_cursor * bs)
             ep_loss = 0.0
             ep_batches = 0
             interrupted_mid_epoch = False
 
-            for batch_idx, (x, y, _pids, _vids) in enumerate(train_loader):
-                if batch_idx < resume_batch_cursor:
-                    continue
+            for enum_idx, (x, y, _pids, _vids) in enumerate(train_loader):
+                batch_idx = resume_batch_cursor + enum_idx
                 if optimizer_step >= target_steps:
                     interrupted_mid_epoch = True
                     if checkpoint_path is not None:
@@ -198,7 +201,8 @@ class OVTrainer:
                     optimizer_step += 1
 
                 if optimizer_step >= target_steps:
-                    interrupted_mid_epoch = (batch_idx + 1) < len(train_loader)
+                    total_batches = resume_batch_cursor + len(train_loader)
+                    interrupted_mid_epoch = (batch_idx + 1) < total_batches
                     if checkpoint_path is not None and interrupted_mid_epoch:
                         self.save_checkpoint(checkpoint_path, optimizer_step, epoch, batch_idx + 1, accum_count, history)
                     break
