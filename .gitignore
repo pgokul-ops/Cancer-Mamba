@@ -1,0 +1,42 @@
+# Data & manifests (immutable source & generated datasets excluded from Git)
+data/*
+!data/.gitkeep
+
+# Local experiment outputs & checkpoints
+runs/*
+!runs/.gitkeep
+dist/
+*.pt
+*.pth
+*.ckpt
+*.tar.gz
+*.sha256
+
+# Python caches & environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+venv/
+.venv/
+
+# Credentials & secrets (never commit tokens)
+.env
+.env.*
+!.env.example
+.config/colab-cli/
+.colab-cli-oauth*
+*.token
+token.json
+tokens.json
+oauth*.json
+credentials.json
+application_default_credentials.json
+.config/gcloud/
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+

@@ -1,0 +1,51 @@
+# configs/conventional_a1.yaml
+# Conventional 3D Augmentation (A1, 2x expansion, fixed optimizer update budget)
+
+experiment:
+  name: "conventional_a1_2x_5fold"
+  augmentation_method: "A1"
+  expansion_factor: 2
+  mode: "offline"  # deterministic offline export or online
+
+augmentation:
+  p_flip_w: 0.5
+  p_flip_h: 0.25
+  max_rot_deg: 10.0
+  max_shift_vox: 4.0
+  gain_range: [0.9, 1.1]
+  bias_range: [-0.05, 0.05]
+  gamma_range: [0.9, 1.1]
+  noise_std_max: 0.02
+
+data:
+  patient_index: "data/processed/patient_index.json"
+  splits: "data/splits/folds_v1.json"
+  preload: true
+  num_workers: 2
+  pin_memory: true
+
+model:
+  name: "TinyCNN3D"
+  in_channels: 1
+  num_classes: 1
+  base_channels: 8
+  dropout: 0.2
+
+training:
+  max_optimizer_steps: 480
+  batch_size: 4
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  pos_weight: 0.6
+  amp: true
+  grad_accum_steps: 1
+  max_grad_norm: 1.0
+  seed: 42
+  resume: true
+
+cv:
+  folds: [0, 1, 2, 3, 4]
+
+logging:
+  runs_dir: "runs"
+

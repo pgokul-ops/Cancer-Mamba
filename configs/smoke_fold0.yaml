@@ -1,0 +1,41 @@
+# configs/smoke_fold0.yaml
+# Minimal single-fold remote smoke test (Fold 0 only, 64 optimizer steps)
+
+experiment:
+  name: "smoke_fold0_a0"
+  augmentation_method: "A0"
+  expansion_factor: 1
+  mode: "offline"
+
+data:
+  patient_index: "data/processed/patient_index.json"
+  splits: "data/splits/folds_v1.json"
+  preload: true
+  num_workers: 2
+  pin_memory: true
+
+model:
+  name: "TinyCNN3D"
+  in_channels: 1
+  num_classes: 1
+  base_channels: 8
+  dropout: 0.2
+
+training:
+  max_optimizer_steps: 64
+  batch_size: 4
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  pos_weight: 0.6
+  amp: true
+  grad_accum_steps: 1
+  max_grad_norm: 1.0
+  seed: 42
+  resume: true
+
+cv:
+  folds: [0]
+
+logging:
+  runs_dir: "runs"
+

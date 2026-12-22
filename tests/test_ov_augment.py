@@ -1,0 +1,195 @@
+"""
+tests/test_ov_augment.py
+
+Comprehensive local unit & integration tests for OV-Augment using synthetic fixtures only.
+"""
+
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+import torch
+from torch.utils.data import DataLoader
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.experiments.run_baseline import validate_config
+from src.augmentation.conventional import Conventional3DAugmentor, IdentityAugmentor
+from src.augmentation.mixup import Mixup3D
+from src.data.dataset import OVAugmentDataset
+from src.data.manifest import (
+    ManifestEntry,
+    build_fold_manifest,
+    compute_manifest_checksum,
+    save_manifest,
+    verify_no_leakage,
+)
+from src.evaluation.metrics import evaluate_predictions
+from src.generators.base import (
+    LatentDiffusion3DAugmentorStub,
+    RectifiedFlow3DAugmentorStub,
+    VAE3DAugmentorStub,
+)
+from src.models.tiny_cnn3d import TinyCNN3D, get_model_param_count
+from src.training.trainer import OVTrainer
+from src.utils.reproducibility import set_deterministic_seed
+
+
+def _create_synthetic_fixture(tmp_path: Path):
+    """Creates synthetic (1, 80, 80, 80) volumes, patient_index.json, and folds_v1.json."""
+    vols_dir = tmp_path / "volumes"
+    vols_dir.mkdir(parents=True, exist_ok=True)
+    patient_index = {}
+    patient_to_fold = {}
+
+    for i in range(10):
+        pid = f"SYN_P{i:02d}"
+        fold = i % 2  # 0 or 1
+        label = i % 2
+        patient_to_fold[pid] = fold
+        vols = []
+        for v_idx in range(2):
+            vid = f"S{i}_{v_idx}"
+            vp = vols_dir / f"{pid}_{vid}.pt"
+            t = torch.rand(1, 80, 80, 80, dtype=torch.float32)
+            torch.save({"volume": t}, vp)
+            vols.append({"study_id": f"S{i}", "series_id": f"{v_idx}", "cached_path": str(vp)})
+        patient_index[pid] = {"label_v2": label, "fold": fold, "volumes": vols}
+
+    pi_path = tmp_path / "patient_index.json"
+    sp_path = tmp_path / "folds_v1.json"
+    pi_path.write_text(json.dumps(patient_index))
+    sp_path.write_text(json.dumps({"patient_to_fold": patient_to_fold}))
+    return pi_path, sp_path
+
+
+def test_manifest_and_leakage_guards(tmp_path: Path):
+    pi_path, sp_path = _create_synthetic_fixture(tmp_path)
+    entries = build_fold_manifest(pi_path, sp_path, val_folds=[0])
+    assert len(entries) == 20
+    cs1 = compute_manifest_checksum(entries)
+    cs2 = compute_manifest_checksum(list(reversed(entries)))
+    assert cs1 == cs2
+
+    meta = save_manifest(entries, tmp_path / "out", stem="test_manifest")
+    assert Path(meta["json_path"]).exists() and Path(meta["csv_path"]).exists()
+
+    # 1. Patient overlap between train and val must fail
+    bad_overlap = list(entries)
+    bad_overlap.append(ManifestEntry("BAD_1", "SYN_P00", ["S0_0"], 1, "train", 0.0, False, "A0", {}))
+    with pytest.raises(ValueError, match="overlap"):
+        verify_no_leakage(bad_overlap)
+
+    # 2. Synthetic volume in val split must fail
+    bad_synth_val = list(entries)
+    bad_synth_val.append(ManifestEntry("BAD_2", None, [], 0, "val", 1.0, True, "A1", {}))
+    with pytest.raises(ValueError, match="Synthetic volume"):
+        verify_no_leakage(bad_synth_val)
+
+    # 3. Synthetic volume derived from val volume must fail
+    bad_prov = list(entries)
+    bad_prov.append(ManifestEntry("BAD_3", None, ["S0_0"], 1, "train", 0.0, True, "A1", {}))
+    with pytest.raises(ValueError, match="derived from eval"):
+        verify_no_leakage(bad_prov)
+
+    # 4. Missing label must fail
+    bad_label = list(entries)
+    bad_label.append(ManifestEntry("BAD_4", "UNLABELED_P", ["U_0"], 1, "train", None, False, "A0", {}))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Invalid label"):
+        verify_no_leakage(bad_label)
+
+
+def test_dataset_dimensions_and_val_transform_guard(tmp_path: Path):
+    pi_path, sp_path = _create_synthetic_fixture(tmp_path)
+    entries = build_fold_manifest(pi_path, sp_path, val_folds=[0])
+
+    with pytest.raises(ValueError, match="LEAKAGE GUARD"):
+        OVAugmentDataset(entries, split="val", transform=lambda x: x)
+
+    train_ds = OVAugmentDataset(entries, split="train", preload=True)
+    vol, label, pid, vid = train_ds[0]
+    assert vol.shape == (1, 80, 80, 80)
+    assert vol.dtype == torch.float32
+    assert float(label) in (0.0, 1.0)
+
+
+def test_augmentation_reproducibility_and_expansion(tmp_path: Path):
+    pi_path, sp_path = _create_synthetic_fixture(tmp_path)
+    entries = build_fold_manifest(pi_path, sp_path, val_folds=[0])
+
+    a0 = IdentityAugmentor()
+    x = torch.rand(1, 80, 80, 80)
+    out0, _ = a0.apply(x, np.random.default_rng(1))
+    assert torch.equal(x, out0)
+
+    a1 = Conventional3DAugmentor()
+    out1_a, p_a = a1.apply(x, np.random.default_rng(123))
+    out1_b, p_b = a1.apply(x, np.random.default_rng(123))
+    assert out1_a.shape == (1, 80, 80, 80)
+    assert 0.0 <= float(out1_a.min()) and float(out1_a.max()) <= 1.0
+    assert torch.allclose(out1_a, out1_b)
+    assert p_a == p_b
+
+    expanded = a1.expand_fold_offline(entries, expansion_factor=2, out_dir=tmp_path / "aug", seed=42)
+    train_expanded = [e for e in expanded if e.split == "train"]
+    val_expanded = [e for e in expanded if e.split == "val"]
+    assert len(train_expanded) == 20  # 10 original train volumes * 2x
+    assert len(val_expanded) == 10    # val untouched
+
+    mixup = Mixup3D(alpha=0.2, seed=42)
+    mx, my = mixup(torch.rand(4, 1, 80, 80, 80), torch.tensor([[0.0], [1.0], [0.0], [1.0]]))
+    assert mx.shape == (4, 1, 80, 80, 80) and my.shape == (4, 1)
+
+    for stub in (VAE3DAugmentorStub(), LatentDiffusion3DAugmentorStub(), RectifiedFlow3DAugmentorStub()):
+        with pytest.raises(NotImplementedError):
+            stub.fit([], 0, tmp_path)
+
+
+def test_tiny_cnn3d_forward_backward():
+    model = TinyCNN3D(in_channels=1, num_classes=1, base_channels=8, dropout=0.2)
+    assert get_model_param_count(model) == 73097
+    x = torch.randn(2, 1, 80, 80, 80, requires_grad=True)
+    logits = model(x)
+    assert logits.shape == (2, 1)
+    logits.sum().backward()
+    assert x.grad is not None and not torch.isnan(x.grad).any()
+
+
+def test_metrics_and_interrupted_training_resume(tmp_path: Path):
+    preds = [
+        {"patient_id": "P1", "volume_id": "V1", "logit": 2.0, "label": 1},
+        {"patient_id": "P1", "volume_id": "V2", "logit": 1.0, "label": 1},
+        {"patient_id": "P2", "volume_id": "V3", "logit": -2.0, "label": 0},
+    ]
+    res = evaluate_predictions(preds)
+    assert res["patient_level"]["roc_auc"] == 1.0
+    assert res["patient_level"]["brier_score"] is not None
+    assert len(res["patient_table"]) == 2
+    assert len(res["volume_table"]) == 3
+
+    # Interrupted training & resume test
+    pi_path, sp_path = _create_synthetic_fixture(tmp_path)
+    entries = build_fold_manifest(pi_path, sp_path, val_folds=[0])
+    ds = OVAugmentDataset(entries, split="train", preload=True)
+    loader = DataLoader(ds, batch_size=5, shuffle=False)
+
+    set_deterministic_seed(7)
+    m1 = TinyCNN3D()
+    t1 = OVTrainer(m1, device=torch.device("cpu"), use_amp=False)
+    ckpt_path = tmp_path / "ckpt.pt"
+    s1 = t1.fit(loader, max_optimizer_steps=2, checkpoint_path=ckpt_path, resume=False)
+    assert s1["optimizer_steps"] == 2
+    s2 = t1.fit(loader, max_optimizer_steps=4, checkpoint_path=ckpt_path, resume=True)
+    assert s2["optimizer_steps"] == 4
+
+
+def test_config_validation():
+    for cfg_name in ["baseline_a0.yaml", "smoke_fold0.yaml", "conventional_a1.yaml"]:
+        cfg = yaml.safe_load((REPO_ROOT / "configs" / cfg_name).read_text())
+        validate_config(cfg)
+

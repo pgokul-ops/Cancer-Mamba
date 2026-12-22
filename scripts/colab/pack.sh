@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Package OV-Augment source code and immutable processed CT dataset (never raw DICOMs).
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+CANCER_MAMBA_ROOT="${CANCER_MAMBA_ROOT:-/home/gokul-p/Project/Cancer-Mamba}"
+OUT_DIR="${1:-${REPO_ROOT}/dist/colab}"
+mkdir -p "${OUT_DIR}"
+
+CODE_TAR="${OUT_DIR}/ov_augment_code.tar.gz"
+DATA_TAR="${OUT_DIR}/ov_augment_data.tar.gz"
+
+echo "[pack] OV-Augment root: ${REPO_ROOT}"
+echo "[pack] Cancer-Mamba data root: ${CANCER_MAMBA_ROOT}"
+
+cd "${REPO_ROOT}"
+tar -czf "${CODE_TAR}" \
+    --exclude='./data' \
+    --exclude='./runs' \
+    --exclude='./dist' \
+    --exclude='./.git' \
+    --exclude='./.pytest_cache' \
+    --exclude='__pycache__' \
+    --exclude='*.pyc' \
+    --exclude='*.egg-info' \
+    --exclude='./venv' \
+    --exclude='./.venv' \
+    .
+
+cd "${CANCER_MAMBA_ROOT}"
+tar -czf "${DATA_TAR}" \
+    --exclude='DATA' \
+    --exclude='__pycache__' \
+    data/processed \
+    data/manifests \
+    data/splits
+
+if tar -tzf "${DATA_TAR}" | grep -qiE "TCGA-OV|\.dcm$"; then
+    echo "[pack] ERROR: Raw DICOM files detected in data tarball!" >&2
+    rm -f "${DATA_TAR}"
+    exit 1
+fi
+
+(
+    cd "${OUT_DIR}"
+    sha256sum "$(basename "${CODE_TAR}")" > "$(basename "${CODE_TAR}").sha256"
+    sha256sum "$(basename "${DATA_TAR}")" > "$(basename "${DATA_TAR}").sha256"
+)
+ls -lh "${CODE_TAR}" "${DATA_TAR}"
+

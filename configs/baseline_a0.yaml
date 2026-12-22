@@ -1,0 +1,41 @@
+# configs/baseline_a0.yaml
+# Full 5-fold baseline (A0: original dataset, TinyCNN3D, fixed optimizer update budget)
+
+experiment:
+  name: "baseline_a0_5fold"
+  augmentation_method: "A0"
+  expansion_factor: 1
+  mode: "offline"  # offline | online
+
+data:
+  patient_index: "data/processed/patient_index.json"
+  splits: "data/splits/folds_v1.json"
+  preload: true
+  num_workers: 2
+  pin_memory: true
+
+model:
+  name: "TinyCNN3D"
+  in_channels: 1
+  num_classes: 1
+  base_channels: 8
+  dropout: 0.2
+
+training:
+  max_optimizer_steps: 480   # ~15 epochs x 32 batches/epoch at batch_size=4
+  batch_size: 4
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  pos_weight: 0.6
+  amp: true
+  grad_accum_steps: 1
+  max_grad_norm: 1.0
+  seed: 42
+  resume: true
+
+cv:
+  folds: [0, 1, 2, 3, 4]
+
+logging:
+  runs_dir: "runs"
+
