@@ -295,3 +295,53 @@ def test_mixup_interpolation_diagnostics_and_resume(tmp_path: Path):
     max_diff = max(float((p1 - p2).abs().max().item()) for p1, p2 in zip(m_u.parameters(), m_r.parameters()))
     assert max_diff == 0.0
 
+
+def test_spatial_vae3d_and_latent_interpolation(tmp_path: Path):
+    from src.generators.latent_dataset import LatentNormalizer
+    from src.generators.latent_interpolation import build_a3_nested_interpolation, build_a3r_reconstruction_manifest
+    from src.generators.vae3d import SpatialVAE3D
+    from src.generators.vae_trainer import VAETrainer, compute_vae_losses
+
+    vae = SpatialVAE3D(in_channels=1, latent_channels=8)
+    cfg = vae.get_config()
+    assert cfg["latent_shape"] == [8, 10, 10, 10]
+    x = torch.rand(2, 1, 80, 80, 80)
+    x_hat, mu, logvar = vae(x)
+    assert x_hat.shape == (2, 1, 80, 80, 80)
+    assert mu.shape == (2, 8, 10, 10, 10)
+    assert logvar.shape == (2, 8, 10, 10, 10)
+    assert 0.0 <= float(x_hat.min()) and float(x_hat.max()) <= 1.0
+
+    loss, rec, kl = compute_vae_losses(x, x_hat, mu, logvar, beta=0.01)
+    assert torch.isfinite(loss) and torch.isfinite(rec) and torch.isfinite(kl)
+
+    # LatentNormalizer round-trip
+    norm = LatentNormalizer.from_latents(mu.detach())
+    z_n = norm.normalize(mu.detach())
+    z_rec = norm.denormalize(z_n)
+    assert torch.allclose(mu.detach(), z_rec, atol=1e-5)
+
+    # Fold-isolated A3-R & A3 nested interpolation on synthetic fixture
+    pi_path, sp_path = _create_synthetic_fixture(tmp_path)
+    entries = build_fold_manifest(pi_path, sp_path, val_folds=[0])
+    train_entries = [e for e in entries if e.split == "train"]
+
+    ds = OVAugmentDataset(entries, split="train", preload=True)
+    loader = DataLoader(ds, batch_size=2, shuffle=False)
+    vt = VAETrainer(vae, device=torch.device("cpu"), use_amp=False, kl_warmup_steps=2)
+    ckpt = tmp_path / "vae_ckpt.pt"
+    vt.fit(loader, max_steps=2, checkpoint_path=ckpt, resume=False)
+    assert ckpt.exists()
+
+    a3r = build_a3r_reconstruction_manifest(entries, vae, torch.device("cpu"), tmp_path / "a3r", "vae_test", tmp_path)
+    assert len([e for e in a3r if e.split == "train"]) == 2 * len(train_entries)
+
+    latents = torch.randn(len(train_entries), 8, 10, 10, 10)
+    nested = build_a3_nested_interpolation(entries, latents, vae, torch.device("cpu"), tmp_path / "a3", "vae_test", aug_seed=2000, max_expansion=4)
+    assert len([e for e in nested[2] if e.split == "train"]) == 2 * len(train_entries)
+    assert len([e for e in nested[4] if e.split == "train"]) == 4 * len(train_entries)
+    for e in nested[4]:
+        if e.is_synthetic:
+            assert e.patient_id is None
+            assert e.augmentation_params["anchor_patient_id"] != e.augmentation_params["partner_patient_id"]
+

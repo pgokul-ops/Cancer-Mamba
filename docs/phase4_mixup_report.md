@@ -66,3 +66,4 @@ Peak VRAM was `157.11 MB` across all configurations (~`3–4s` 5-fold Mixup over
 - **Phase 4 Runs & Summary:** `runs/phase4_mixup/` (`A0_x1_s42_v2/`, `A2_alpha{01,02,05}_s{42,100,200}/`, `phase4_summary.csv`)
 - **Cumulative Summary:** `runs/cumulative_summary.{csv,json}`
 - **Figures (PNG + PDF):** `runs/phase4_mixup/figures/` (`roc_auc_vs_alpha`, `seed_distributions`, `calibration_comparison`, `sensitivity_specificity`, `lambda_distributions`, `cumulative_comparison`, `mixup_matched_slices`)
+
