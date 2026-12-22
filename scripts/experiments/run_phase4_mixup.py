@@ -217,7 +217,7 @@ def main() -> None:
     data_root = resolve_cancer_mamba_root(None)
 
     if args.pilot:
-        run_mixup_or_a0("A2_alpha02_s42", "A2", 0.2, 42, [0], args.out_root, args.runs_dir, data_root)
+        run_mixup_or_a0("A2_alpha02_s42", "A2", 0.2, 42, [0], args.out_root / "pilot", args.runs_dir, data_root)
         return
 
     # 1. Rerun A0 seed 42 with ResumableShuffleSampler for exact sampler parity
@@ -231,3 +231,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
