@@ -23,6 +23,7 @@ def build_a3r_reconstruction_manifest(
     out_dir: Path,
     checkpoint_id: str,
     data_root: Path,
+    save_tensors: bool = True,
 ) -> List[ManifestEntry]:
     """
     A3-R (2x): Encodes original training volumes to posterior means mu and decodes
@@ -31,23 +32,24 @@ def build_a3r_reconstruction_manifest(
     verify_no_leakage(entries)
     train_entries = [e for e in entries if e.split == "train"]
     eval_entries = [e for e in entries if e.split != "train"]
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if save_tensors:
+        out_dir.mkdir(parents=True, exist_ok=True)
     vae.eval()
 
     recon_entries: List[ManifestEntry] = []
     for k, src in enumerate(train_entries):
-        p = Path(src.file_path)
-        if not p.exists() and not p.is_absolute():
-            p = data_root / p
-        payload = torch.load(p, map_location="cpu", weights_only=False)
-        vol = (payload["volume"] if isinstance(payload, dict) else payload).float()
-        if vol.ndim == 3:
-            vol = vol.unsqueeze(0)
-
-        x_hat = vae.reconstruct(vol.unsqueeze(0).to(device)).squeeze(0).cpu().half()
         vid = f"{src.volume_id}__A3-R_{k:04d}"
         out_path = out_dir / f"{vid}.pt"
-        torch.save({"volume": x_hat, "dtype_stored": "float16", "source_volume_id": src.volume_id}, out_path)
+        if save_tensors:
+            p = Path(src.file_path)
+            if not p.exists() and not p.is_absolute():
+                p = data_root / p
+            payload = torch.load(p, map_location="cpu", weights_only=False)
+            vol = (payload["volume"] if isinstance(payload, dict) else payload).float()
+            if vol.ndim == 3:
+                vol = vol.unsqueeze(0)
+            x_hat = vae.reconstruct(vol.unsqueeze(0).to(device)).squeeze(0).cpu().half()
+            torch.save({"volume": x_hat, "dtype_stored": "float16", "source_volume_id": src.volume_id}, out_path)
 
         recon_entries.append(
             ManifestEntry(
@@ -59,10 +61,10 @@ def build_a3r_reconstruction_manifest(
                 label=src.label,
                 is_synthetic=True,
                 augmentation_method="A3-R",
-                augmentation_params={"precision": "float16"},
+                augmentation_params={"precision": "float16", "source_idx": k},
                 seed=None,
                 generator_checkpoint_id=checkpoint_id,
-                file_path=str(out_path),
+                file_path=str(out_path) if save_tensors else src.file_path,
             )
         )
 
@@ -82,6 +84,7 @@ def build_a3_nested_interpolation(
     aug_seed: int,
     max_expansion: int = 8,
     t_range: Tuple[float, float] = (0.1, 0.4),
+    save_tensors: bool = True,
 ) -> Dict[int, List[ManifestEntry]]:
     """
     A3 (nested 2x, 4x, 8x):
@@ -99,7 +102,8 @@ def build_a3_nested_interpolation(
     n_orig = len(train_entries)
     n_extra_max = (max_expansion - 1) * n_orig
     rng = np.random.default_rng(aug_seed)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if save_tensors:
+        out_dir.mkdir(parents=True, exist_ok=True)
     vae.eval()
 
     # Precompute eligible partner indices for each anchor (different patient, same class)
@@ -123,23 +127,23 @@ def build_a3_nested_interpolation(
         assert int(round(anc.label)) == int(round(part.label))
 
         t = float(rng.uniform(t_range[0], t_range[1]))
-        z_a = latents_mu[anc_idx].to(device)
-        z_p = latents_mu[part_idx].to(device)
-        z_new = (1.0 - t) * z_a + t * z_p
-        x_synth = vae.decode(z_new.unsqueeze(0)).squeeze(0).cpu().half()
-
         vid = f"SYNTH_A3_f{anc.fold}_s{aug_seed}_{k:04d}"
         out_path = out_dir / f"{vid}.pt"
-        torch.save(
-            {
-                "volume": x_synth,
-                "dtype_stored": "float16",
-                "anchor_volume_id": anc.volume_id,
-                "partner_volume_id": part.volume_id,
-                "t": t,
-            },
-            out_path,
-        )
+        if save_tensors:
+            z_a = latents_mu[anc_idx].to(device)
+            z_p = latents_mu[part_idx].to(device)
+            z_new = (1.0 - t) * z_a + t * z_p
+            x_synth = vae.decode(z_new.unsqueeze(0)).squeeze(0).cpu().half()
+            torch.save(
+                {
+                    "volume": x_synth,
+                    "dtype_stored": "float16",
+                    "anchor_volume_id": anc.volume_id,
+                    "partner_volume_id": part.volume_id,
+                    "t": t,
+                },
+                out_path,
+            )
         synth_entries.append(
             ManifestEntry(
                 volume_id=vid,
@@ -151,6 +155,8 @@ def build_a3_nested_interpolation(
                 is_synthetic=True,
                 augmentation_method="A3",
                 augmentation_params={
+                    "anchor_idx": anc_idx,
+                    "partner_idx": part_idx,
                     "anchor_patient_id": anc.patient_id,
                     "partner_patient_id": part.patient_id,
                     "t": round(t, 5),
@@ -159,7 +165,7 @@ def build_a3_nested_interpolation(
                 },
                 seed=aug_seed,
                 generator_checkpoint_id=checkpoint_id,
-                file_path=str(out_path),
+                file_path=str(out_path) if save_tensors else anc.file_path,
             )
         )
 
