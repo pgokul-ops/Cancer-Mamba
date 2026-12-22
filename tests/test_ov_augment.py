@@ -219,18 +219,18 @@ def test_shuffled_mid_epoch_resume_and_nested_a1_a0r(tmp_path: Path):
     n4_ids = [e.volume_id for e in n4 if e.split == "train"]
     assert n4_ids[:len(n2_ids)] == n2_ids
 
-    # Shuffled mid-epoch resume parity on CPU (dropout=0.0 isolates sampler+optimizer+cursor)
+    # Shuffled mid-epoch resume parity on CPU WITH Dropout=0.2 (isolated DataLoader generator)
     ds = OVAugmentDataset(entries, split="train", preload=True)
     set_deterministic_seed(99)
-    m_unint = TinyCNN3D(dropout=0.0)
+    m_unint = TinyCNN3D(dropout=0.2)
     t_unint = OVTrainer(m_unint, device=torch.device("cpu"), use_amp=False)
-    l_unint = DataLoader(ds, batch_size=4, sampler=ResumableShuffleSampler(len(ds), base_seed=99))
+    l_unint = DataLoader(ds, batch_size=4, sampler=ResumableShuffleSampler(len(ds), base_seed=99), generator=torch.Generator().manual_seed(99))
     t_unint.fit(l_unint, max_optimizer_steps=4, resume=False)
 
     set_deterministic_seed(99)
-    m_res = TinyCNN3D(dropout=0.0)
+    m_res = TinyCNN3D(dropout=0.2)
     t_res = OVTrainer(m_res, device=torch.device("cpu"), use_amp=False)
-    l_res = DataLoader(ds, batch_size=4, sampler=ResumableShuffleSampler(len(ds), base_seed=99))
+    l_res = DataLoader(ds, batch_size=4, sampler=ResumableShuffleSampler(len(ds), base_seed=99), generator=torch.Generator().manual_seed(99))
     ckpt = tmp_path / "shuf_ckpt.pt"
     t_res.fit(l_res, max_optimizer_steps=4, checkpoint_path=ckpt, resume=False, stop_after_steps=2)
     t_res.fit(l_res, max_optimizer_steps=4, checkpoint_path=ckpt, resume=True)
@@ -239,5 +239,59 @@ def test_shuffled_mid_epoch_resume_and_nested_a1_a0r(tmp_path: Path):
         float((p1 - p2).abs().max().item())
         for p1, p2 in zip(m_unint.parameters(), m_res.parameters())
     )
+    assert max_diff == 0.0
+
+
+def test_mixup_interpolation_diagnostics_and_resume(tmp_path: Path):
+    # 1. Interpolation correctness, dtype, device, soft-label BCEWithLogitsLoss
+    x = torch.zeros(4, 1, 80, 80, 80, dtype=torch.float32)
+    x[0] = 1.0
+    y = torch.tensor([[1.0], [0.0], [0.0], [1.0]], dtype=torch.float32)
+    m1 = Mixup3D(alpha=0.2, seed=123)
+    m2 = Mixup3D(alpha=0.2, seed=123)
+    mx1, my1 = m1(x, y)
+    mx2, my2 = m2(x, y)
+    assert mx1.shape == (4, 1, 80, 80, 80) and mx1.dtype == torch.float32
+    assert my1.shape == (4, 1) and my1.dtype == torch.float32
+    assert torch.allclose(mx1, mx2) and torch.allclose(my1, my2)
+    assert float(my1.min()) >= 0.0 and float(my1.max()) <= 1.0
+
+    crit = torch.nn.BCEWithLogitsLoss(pos_weight=torch.tensor([0.6]))
+    loss = crit(torch.zeros_like(my1), my1)
+    assert torch.isfinite(loss)
+
+    diag = m1.get_diagnostics()
+    assert diag["total_pairs"] == 4
+    assert abs(diag["same_class_fraction"] + diag["cross_class_fraction"] - 1.0) < 1e-6
+
+    # 2. Endpoint behaviour (alpha -> tiny gives lambda near 0 or 1)
+    m_ep = Mixup3D(alpha=1e-4, seed=7)
+    _, _ = m_ep(x, y)
+    lam = m_ep.lambdas[0]
+    assert lam < 0.01 or lam > 0.99
+
+    # 3. Checkpoint recovery with Mixup3D + Dropout=0.2 + ResumableShuffleSampler
+    pi_path, sp_path = _create_synthetic_fixture(tmp_path)
+    entries = build_fold_manifest(pi_path, sp_path, val_folds=[0])
+    ds = OVAugmentDataset(entries, split="train", preload=True)
+
+    set_deterministic_seed(55)
+    m_u = TinyCNN3D(dropout=0.2)
+    t_u = OVTrainer(m_u, device=torch.device("cpu"), use_amp=False)
+    l_u = DataLoader(ds, batch_size=4, sampler=ResumableShuffleSampler(len(ds), base_seed=55), generator=torch.Generator().manual_seed(55))
+    mix_u = Mixup3D(alpha=0.2, seed=55)
+    t_u.fit(l_u, max_optimizer_steps=4, resume=False, batch_transform=mix_u)
+
+    set_deterministic_seed(55)
+    m_r = TinyCNN3D(dropout=0.2)
+    t_r = OVTrainer(m_r, device=torch.device("cpu"), use_amp=False)
+    l_r = DataLoader(ds, batch_size=4, sampler=ResumableShuffleSampler(len(ds), base_seed=55), generator=torch.Generator().manual_seed(55))
+    mix_r = Mixup3D(alpha=0.2, seed=55)
+    ckpt = tmp_path / "mix_ckpt.pt"
+    t_r.fit(l_r, max_optimizer_steps=4, checkpoint_path=ckpt, resume=False, stop_after_steps=2, batch_transform=mix_r)
+    t_r.fit(l_r, max_optimizer_steps=4, checkpoint_path=ckpt, resume=True, batch_transform=mix_r)
+
+    assert mix_u.lambdas == mix_r.lambdas
+    max_diff = max(float((p1 - p2).abs().max().item()) for p1, p2 in zip(m_u.parameters(), m_r.parameters()))
     assert max_diff == 0.0
 

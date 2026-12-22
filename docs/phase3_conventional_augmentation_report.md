@@ -87,3 +87,4 @@
 - **Summary & Bootstrap:** `runs/phase3_analysis/phase3_summary.{csv,json}`
 - **Figures (PNG + PDF):** `runs/phase3_analysis/figures/` (`roc_auc_vs_expansion`, `pr_auc_vs_expansion`, `threshold_metrics_vs_expansion`, `variability_decomposition`, `compute_costs`) and `runs/phase3_a1_quality_qa/figures/` (`a1_matched_slices`, `a1_intensity_histogram`)
 - **Registry:** `runs/experiment_registry.{csv,jsonl}`
+

@@ -83,9 +83,11 @@ class OVTrainer:
         batch_cursor: int,
         accum_count: int,
         history: List[Dict[str, Any]],
+        batch_transform: Optional[Any] = None,
     ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = path.with_suffix(".pt.tmp")
+        bt_state = batch_transform.get_state() if (batch_transform is not None and hasattr(batch_transform, "get_state")) else None
         torch.save(
             {
                 "model_state_dict": self.model.state_dict(),
@@ -97,19 +99,26 @@ class OVTrainer:
                 "batch_cursor": batch_cursor,
                 "accum_count": accum_count,
                 "rng_state": self._capture_rng_state(),
+                "batch_transform_state": bt_state,
                 "history": history,
             },
             tmp_path,
         )
         tmp_path.replace(path)
 
-    def load_checkpoint(self, path: Path) -> Tuple[int, int, int, int, List[Dict[str, Any]]]:
+    def load_checkpoint(
+        self,
+        path: Path,
+        batch_transform: Optional[Any] = None,
+    ) -> Tuple[int, int, int, int, List[Dict[str, Any]]]:
         ckpt = torch.load(path, map_location=self.device, weights_only=False)
         self.model.load_state_dict(ckpt["model_state_dict"])
         self.optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         if self.scheduler is not None and ckpt.get("scheduler_state_dict") is not None:
             self.scheduler.load_state_dict(ckpt["scheduler_state_dict"])
         self.scaler.load_state_dict(ckpt["scaler_state_dict"])
+        if batch_transform is not None and ckpt.get("batch_transform_state") is not None and hasattr(batch_transform, "set_state"):
+            batch_transform.set_state(ckpt["batch_transform_state"])
         self._restore_rng_state(ckpt.get("rng_state"))
         return (
             int(ckpt["optimizer_step"]),
@@ -139,7 +148,9 @@ class OVTrainer:
         history: List[Dict[str, Any]] = []
 
         if resume and checkpoint_path is not None and checkpoint_path.exists():
-            optimizer_step, epoch, resume_batch_cursor, accum_count, history = self.load_checkpoint(checkpoint_path)
+            optimizer_step, epoch, resume_batch_cursor, accum_count, history = self.load_checkpoint(
+                checkpoint_path, batch_transform=batch_transform
+            )
 
         target_steps = min(max_optimizer_steps, stop_after_steps) if stop_after_steps is not None else max_optimizer_steps
 
@@ -167,7 +178,7 @@ class OVTrainer:
                 if optimizer_step >= target_steps:
                     interrupted_mid_epoch = True
                     if checkpoint_path is not None:
-                        self.save_checkpoint(checkpoint_path, optimizer_step, epoch, batch_idx, accum_count, history)
+                        self.save_checkpoint(checkpoint_path, optimizer_step, epoch, batch_idx, accum_count, history, batch_transform=batch_transform)
                     break
 
                 x = x.to(self.device)
@@ -204,7 +215,7 @@ class OVTrainer:
                     total_batches = resume_batch_cursor + len(train_loader)
                     interrupted_mid_epoch = (batch_idx + 1) < total_batches
                     if checkpoint_path is not None and interrupted_mid_epoch:
-                        self.save_checkpoint(checkpoint_path, optimizer_step, epoch, batch_idx + 1, accum_count, history)
+                        self.save_checkpoint(checkpoint_path, optimizer_step, epoch, batch_idx + 1, accum_count, history, batch_transform=batch_transform)
                     break
 
             resume_batch_cursor = 0
@@ -215,7 +226,7 @@ class OVTrainer:
                     "mean_loss": round(ep_loss / max(1, ep_batches), 6),
                 })
                 if checkpoint_path is not None:
-                    self.save_checkpoint(checkpoint_path, optimizer_step, epoch, 0, accum_count, history)
+                    self.save_checkpoint(checkpoint_path, optimizer_step, epoch, 0, accum_count, history, batch_transform=batch_transform)
 
         train_duration_sec = round(time.time() - t_start, 3)
         peak_vram_mb = (
