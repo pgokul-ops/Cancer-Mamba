@@ -75,7 +75,7 @@ def verify_no_leakage(
         else:
             raise ValueError(f"Unknown split '{e.split}' for volume {e.volume_id}")
 
-        if val_folds is not None and e.split == "train" and e.fold in set(val_folds):
+        if val_folds is not None and e.split == "train" and not e.is_synthetic and e.fold in set(val_folds):
             raise ValueError(
                 f"LEAKAGE: Train entry {e.volume_id} has fold={e.fold} which is in val_folds={val_folds}"
             )

@@ -72,6 +72,7 @@ class LatentDiffusion3D(nn.Module):
 
             ab_cur = self.alpha_bars[t_cur]
             z0_pred = (z - torch.sqrt(1.0 - ab_cur) * eps_pred) / torch.sqrt(ab_cur)
+            z0_pred = z0_pred.clamp(-5.0, 5.0)
 
             if i == num_steps - 1:
                 z = z0_pred
