@@ -70,3 +70,4 @@ Reusable artifacts per fold (`runs/phase5_vae/fold_{0..4}/`): `vae_fold_{f}.pt`,
 - **Limitations:** One fixed generator training seed per fold (`3000 + fold`) measures classifier-seed variability but not generator-training variability; `8×` spatial compression smooths fine high-frequency CT texture (`SSIM ~0.84`).
 - **Compute Cost:** Total Phase 5 units consumed = `2.05` units (`199.41 → 197.36`? Wait: Phase 4 ended at `198.81` → Phase 5 ended at `197.36` = **`1.45` units** total across pilot, 5-fold VAEs, generation, and 60 classifier runs, well under the `20.0`-unit budget cap). `0` active sessions remain.
 - **Artifacts:** `runs/phase5_vae/` (checkpoints, latents, normalizers, manifests, `phase5_summary.csv`, `phase5_bootstrap.json`), `runs/phase5_matrix/`, `runs/cumulative_summary.csv`, and PNG+PDF figures in `runs/phase5_vae/figures/` and `runs/phase5_vae/pilot/figures/`.
+

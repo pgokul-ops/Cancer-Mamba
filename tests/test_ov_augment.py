@@ -345,3 +345,42 @@ def test_spatial_vae3d_and_latent_interpolation(tmp_path: Path):
             assert e.patient_id is None
             assert e.augmentation_params["anchor_patient_id"] != e.augmentation_params["partner_patient_id"]
 
+
+def test_latent_unet_and_diffusion_ddim(tmp_path: Path):
+    from src.generators.latent_diffusion import LatentDiffusion3D
+    from src.generators.latent_unet3d import LatentUNet3D
+    from src.training.diffusion_trainer import DiffusionTrainer
+
+    unet = LatentUNet3D(latent_channels=8, base_channels=32, channel_mults=(1, 2))
+    cfg = unet.get_config()
+    assert cfg["param_count"] > 0
+
+    z0 = torch.randn(4, 8, 10, 10, 10)
+    y = torch.tensor([0, 1, 0, 1])
+    t = torch.rand(4)
+    out = unet(z0, t, y)
+    assert out.shape == (4, 8, 10, 10, 10)
+
+    diff = LatentDiffusion3D(unet, num_timesteps=1000)
+    loss = diff.training_loss(z0, y)
+    assert torch.isfinite(loss)
+
+    # Deterministic DDIM sampling
+    g1 = torch.Generator().manual_seed(42)
+    g2 = torch.Generator().manual_seed(42)
+    s1 = diff.ddim_sample(2, torch.tensor([0, 1]), num_steps=5, eta=0.0, generator=g1)
+    s2 = diff.ddim_sample(2, torch.tensor([0, 1]), num_steps=5, eta=0.0, generator=g2)
+    assert s1.shape == (2, 8, 10, 10, 10)
+    assert torch.allclose(s1, s2)
+
+    # Trainer + checkpoint recovery
+    ds = torch.utils.data.TensorDataset(z0, y.float(), torch.arange(4), torch.arange(4))
+    loader = DataLoader(ds, batch_size=2, shuffle=False)
+    dt = DiffusionTrainer(diff, device=torch.device("cpu"), use_amp=False)
+    ckpt = tmp_path / "diff_ckpt.pt"
+    st = dt.fit(loader, max_steps=2, checkpoint_path=ckpt, resume=False)
+    assert st["steps"] == 2 and ckpt.exists()
+    dt2 = DiffusionTrainer(LatentDiffusion3D(LatentUNet3D(), num_timesteps=1000), device=torch.device("cpu"), use_amp=False)
+    s_loaded, _, _ = dt2.load_checkpoint(ckpt)
+    assert s_loaded == 2
+

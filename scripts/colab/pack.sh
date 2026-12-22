@@ -14,6 +14,12 @@ echo "[pack] OV-Augment root: ${REPO_ROOT}"
 echo "[pack] Cancer-Mamba data root: ${CANCER_MAMBA_ROOT}"
 
 cd "${REPO_ROOT}"
+EXTRA_ITEMS=()
+if [[ -d "runs/phase5_vae/fold_0" ]]; then
+    for d in runs/phase5_vae/fold_{0..4}; do
+        [[ -d "$d" ]] && EXTRA_ITEMS+=("$d")
+    done
+fi
 tar -czf "${CODE_TAR}" \
     --exclude='./data' \
     --exclude='./runs' \
@@ -25,7 +31,7 @@ tar -czf "${CODE_TAR}" \
     --exclude='*.egg-info' \
     --exclude='./venv' \
     --exclude='./.venv' \
-    .
+    . "${EXTRA_ITEMS[@]}"
 
 cd "${CANCER_MAMBA_ROOT}"
 tar -czf "${DATA_TAR}" \
