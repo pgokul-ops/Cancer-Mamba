@@ -21,7 +21,12 @@ if [[ -d "runs/phase5_vae/fold_0" ]]; then
     done
 fi
 if [[ -d "runs/phase6_diffusion/fold_0" ]]; then
-    for f in runs/phase6_diffusion/fold_{0..4}/diffusion_fold_*.pt; do
+    for f in runs/phase6_diffusion/fold_{0..4}/diffusion_fold_*.pt runs/phase6_diffusion/fold_{0..4}/latents_a4_fold_*.pt; do
+        [[ -f "$f" ]] && EXTRA_ITEMS+=("$f")
+    done
+fi
+if [[ -d "runs/phase7_flow/fold_0" ]]; then
+    for f in runs/phase7_flow/fold_{0..4}/latents_a5_fold_*.pt; do
         [[ -f "$f" ]] && EXTRA_ITEMS+=("$f")
     done
 fi

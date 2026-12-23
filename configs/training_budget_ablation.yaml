@@ -1,0 +1,51 @@
+# Phase 8A: Controlled Classifier Training-Budget Ablation
+experiment:
+  name: phase8a_training_budget_ablation
+  budgets: [480, 960, 1920]
+  seeds: [42, 100, 200]
+  folds: [0, 1, 2, 3, 4]
+  seed_derivation: "seed * 100 + val_fold"
+  methods:
+    - name: A0_v2
+      expansion_factor: 1
+      description: "Original dataset (1x), canonical sampler + DataLoader RNG"
+    - name: A0-R_x8
+      expansion_factor: 8
+      description: "Zero-copy replication control (8x)"
+    - name: A1_x8
+      expansion_factor: 8
+      aug_seed_base: 1000
+      description: "Conventional 3D augmentation (8x)"
+    - name: A2_alpha02
+      expansion_factor: 1
+      mixup_alpha: 0.2
+      description: "Volumetric 3D Mixup (alpha=0.2, online per batch)"
+    - name: A3_x8
+      expansion_factor: 8
+      description: "SpatialVAE3D latent interpolation (8x)"
+    - name: A4_x8
+      expansion_factor: 8
+      description: "Class-conditional 3D latent diffusion DDIM-50 (8x)"
+    - name: A5_x8
+      expansion_factor: 8
+      description: "Class-conditional 3D latent rectified flow Euler-50 (8x)"
+
+model:
+  architecture: TinyCNN3D
+  param_count: 73097
+  in_channels: 1
+  num_classes: 1
+
+training:
+  batch_size: 4
+  optimizer: AdamW
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  lr_schedule: constant
+  loss: BCEWithLogitsLoss
+  pos_weight: 0.6
+  amp: true
+  max_grad_norm: 1.0
+  evaluation_threshold: 0.5
+  patient_aggregation: mean_logit
+
