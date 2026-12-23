@@ -30,6 +30,11 @@ if [[ -d "runs/phase7_flow/fold_0" ]]; then
         [[ -f "$f" ]] && EXTRA_ITEMS+=("$f")
     done
 fi
+if [[ -d "runs/phase8b_generators" ]]; then
+    for f in runs/phase8b_generators/G{1,2}/fold_{0..4}/{vae_fold_*.pt,latents_fold_*.pt,manifest_a3_x8.json,latents_a4_fold_*.pt,latents_a5_fold_*.pt}; do
+        [[ -f "$f" ]] && EXTRA_ITEMS+=("$f")
+    done
+fi
 tar -czf "${CODE_TAR}" \
     --exclude='./data' \
     --exclude='./runs' \
