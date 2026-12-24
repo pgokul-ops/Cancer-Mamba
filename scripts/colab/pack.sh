@@ -35,6 +35,9 @@ if [[ -d "runs/phase8b_generators" ]]; then
         [[ -f "$f" ]] && EXTRA_ITEMS+=("$f")
     done
 fi
+if [[ -d "runs/phase10b/p0_tensors" ]]; then
+    EXTRA_ITEMS+=("runs/phase10b/p0_tensors" "runs/phase10b/p1_tensors" "runs/phase10b/frozen_v3_training_manifest.json")
+fi
 tar -czf "${CODE_TAR}" \
     --exclude='./data' \
     --exclude='./runs' \

@@ -471,3 +471,26 @@ def test_crop_geometry_landmark_and_p1_spec():
     assert p1["p1_effective_iso_spacing_mm"] > 0.0
 
 
+def test_patient_uniform_sampler():
+    from collections import Counter
+    from src.training.sampler import PatientUniformSampler
+
+    # P0 has 4 volumes, P1 has 1 volume, P2 has 1 volume
+    pids = ["P0", "P0", "P0", "P0", "P1", "P2"]
+    s1 = PatientUniformSampler(pids, base_seed=42)
+    s2 = PatientUniformSampler(pids, base_seed=42)
+    s1.set_epoch_and_offset(1, 0)
+    s2.set_epoch_and_offset(1, 0)
+    seq1 = list(iter(s1))
+    seq2 = list(iter(s2))
+    assert seq1 == seq2 and len(seq1) == 3
+
+    counts = Counter()
+    for ep in range(1, 101):
+        s1.set_epoch_and_offset(ep, 0)
+        for idx in iter(s1):
+            counts[pids[idx]] += 1
+    assert counts["P0"] == counts["P1"] == counts["P2"] == 100
+
+
+
