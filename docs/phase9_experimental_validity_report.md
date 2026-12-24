@@ -44,15 +44,16 @@ Repeated identical `A0_v2` runs (`seed=42`, `480` steps, Tesla T4) on Fold 0 (`A
 | 1920 | `0.5610 ± 0.0383` | `0.5516 [0.5070, 0.6354]` (`0.0512`) | `0.6210 ± 0.0408` | `0.9814` | `0.2002` | `0.3501` |
 
 - **Per-Fold Pathology (`480` steps, 20 seeds):** Fold 0 = **`0.3352 ± 0.1021`** (`[0.1111, 0.5741]`), Fold 1 = **`0.8259 ± 0.1211`**, Fold 2 = `0.5278 ± 0.0859`, Fold 3 = `0.7500 ± 0.1323`, Fold 4 = `0.5689 ± 0.0811`. Fold 0 is systematically inverted across seeds and budgets (`0.2972` at `1,920` steps), while every fold exhibits `0.08–0.13` SD across seeds.
+- **Code Definition of "Consistently Misranked" (`scripts/experiments/run_phase10a_audit.py`):** A patient is flagged as consistently misranked across the 20 classifier seeds at `480` steps if `(true_label == 1 and mean_prob_20seeds < 0.45) or (true_label == 0 and mean_prob_20seeds > 0.65)`.
 
 ---
 
 ## 5. Patient-Level Label Permutation Test (`N = 99` Permutations, `480` Steps)
 
-Using within-fold patient-level label permutation preserving patient grouping and fold class counts (`seed=42`):
-- **Empirical Null (`N=99`):** Pooled OOF ROC-AUC = **`0.4958 ± 0.0510`** (`[0.3416, 0.6082]`), Mean Fold = `0.5010`.
-- **Finite-Permutation $p$-values:** Against `seed=42` (`0.5893`): **`p = 0.030`** (`(1 + 2)/100`); against the 20-seed `A0_v2` mean (`0.5665`): **`p = 0.090`** (`(1 + 8)/100`).
-- **Caveat:** Exchangeability is imperfect due to multi-manufacturer acquisition differences; nonsignificance at `p = 0.09` does not prove zero signal exists, especially given the `6.47%` FOV truncation.
+Using within-fold patient-level label permutation preserving patient grouping and fold class counts with a **single fixed classifier seed (`seed=42`)**:
+- **Empirical Null (`N=99`, `seed=42`):** Pooled OOF ROC-AUC = **`0.4958 ± 0.0510`** (`[0.3416, 0.6082]`), Mean Fold = `0.5010`.
+- **Matched Fixed-Seed Finite-Permutation $p$-value:** Against the matched `seed=42` observed `A0_v2` run (`0.5893`): **`p = 0.030`** (`(1 + 2)/100`). *(Note: any comparison of the `seed=42` single-seed null against the 20-seed mean is unmatched and therefore omitted here.)*
+- **Caveat:** Exchangeability is imperfect due to multi-manufacturer acquisition differences and single-seed variance.
 
 ---
 
