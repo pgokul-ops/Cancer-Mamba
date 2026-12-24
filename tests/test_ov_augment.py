@@ -439,3 +439,35 @@ def test_rectified_flow_math_ode_and_resume(tmp_path: Path):
     st = dt.fit(DataLoader(ds, batch_size=2, shuffle=False), max_steps=2, checkpoint_path=ckpt, resume=False)
     assert st["steps"] == 2 and ckpt.exists()
 
+
+def test_crop_geometry_landmark_and_p1_spec():
+    from src.data.crop_geometry import (
+        compute_body_foreground_coverage,
+        compute_crop_box_on_original,
+        compute_p1_body_box_spec,
+    )
+
+    # Synthetic 512x512x90 CT at 0.75x0.75x5.0 mm -> resampled 256x256x150
+    box = compute_crop_box_on_original((512, 512, 90), (0.75, 0.75, 5.0))
+    assert box["resampled_shape_zyx"] == (150, 256, 256)
+    assert box["crop_fov_mm_xyz"] == [120.0, 120.0, 240.0]
+    (z0, z1), (y0, y1), (x0, x1) = box["orig_crop_bounds_zyx"]
+    # Center crop of 80 in 256 -> [88, 168) -> * 2.0 = [176, 336) in original X/Y
+    assert abs(x0 - 176.0) < 1e-6 and abs(x1 - 336.0) < 1e-6
+    assert abs(y0 - 176.0) < 1e-6 and abs(y1 - 336.0) < 1e-6
+
+    # Synthetic body landmark: central cube inside crop vs peripheral cube outside crop
+    arr = np.full((90, 512, 512), -1000.0, dtype=np.float32)
+    arr[30:60, 200:300, 200:300] = 50.0  # inside central 120x120x240 mm box
+    fg_in = compute_body_foreground_coverage(arr, box["orig_crop_bounds_zyx"])
+    assert fg_in["body_foreground_coverage_frac"] == 1.0
+
+    arr_out = np.full((90, 512, 512), -1000.0, dtype=np.float32)
+    arr_out[30:60, 20:80, 20:80] = 50.0  # peripheral -> completely missed by center crop
+    fg_out = compute_body_foreground_coverage(arr_out, box["orig_crop_bounds_zyx"])
+    assert fg_out["body_foreground_coverage_frac"] == 0.0
+
+    p1 = compute_p1_body_box_spec(arr, (0.75, 0.75, 5.0), target_shape=80)
+    assert p1["p1_effective_iso_spacing_mm"] > 0.0
+
+
