@@ -493,4 +493,57 @@ def test_patient_uniform_sampler():
     assert counts["P0"] == counts["P1"] == counts["P2"] == 100
 
 
+def test_phase10c_vectorized_auc_bootstrap_and_fold_decomposition():
+    import numpy as np
+    import pandas as pd
+    from sklearn.metrics import roc_auc_score
+    from scripts.experiments.analyze_phase3 import paired_patient_bootstrap
+    from scripts.experiments.analyze_phase10b_stage2 import (
+        _mean_roc_auc_multi_seed,
+        fast_paired_patient_bootstrap,
+    )
+    from scripts.experiments.analyze_phase10c import pairwise_auc_decomposition
+
+    rng = np.random.default_rng(77)
+    # 1. Ties + repeated patients + single-class bootstrap skip policy
+    pids = [f"P{i:02d}" for i in range(12)]
+    y = np.array([1] * 10 + [0] * 2)  # 2 negatives -> occasional single-class resamples
+    c_dfs, r_dfs = [], []
+    for _ in range(3):
+        c_dfs.append(pd.DataFrame({"patient_id": pids, "true_label": y, "predicted_prob": np.round(rng.uniform(0, 1, 12), 1)}))
+        r_dfs.append(pd.DataFrame({"patient_id": pids, "true_label": y, "predicted_prob": np.round(rng.uniform(0, 1, 12), 1)}))
+
+    c_mat = np.stack([d["predicted_prob"].to_numpy() for d in c_dfs], axis=0)
+    vec = _mean_roc_auc_multi_seed(y, c_mat)
+    sk = float(np.mean([roc_auc_score(y, c_mat[s]) for s in range(3)]))
+    assert abs(vec - sk) < 1e-12
+
+    ref_b = paired_patient_bootstrap(c_dfs, r_dfs, n_boot=100, seed=123)
+    fast_b = fast_paired_patient_bootstrap(c_dfs, r_dfs, n_boot=100, seed=123)
+    assert ref_b["n_replicates"] < 100  # single-class resamples skipped
+    for k in ("obs_cand_auc", "obs_ref_auc", "obs_delta", "boot_se", "ci_95_low", "ci_95_high", "n_replicates"):
+        assert ref_b[k] == fast_b[k]
+
+    # 2. Exact 243 / 972 / 1215 fold-pair decomposition identity
+    rows = []
+    fold_specs = [(0, 9, 6), (1, 9, 6), (2, 9, 5), (3, 9, 5), (4, 9, 5)]
+    idx = 0
+    for f, n_pos, n_neg in fold_specs:
+        for lbl, cnt in [(1, n_pos), (0, n_neg)]:
+            for _ in range(cnt):
+                rows.append({
+                    "patient_id": f"P{idx:03d}",
+                    "true_label": lbl,
+                    "predicted_prob": float(np.round(rng.uniform(0, 1), 2)),
+                    "fold": f,
+                })
+                idx += 1
+    dec = pairwise_auc_decomposition(pd.DataFrame(rows))
+    assert dec["n_same_fold_pairs"] == 243
+    assert dec["n_cross_fold_pairs"] == 972
+    assert dec["n_total_pairs"] == 1215
+    assert dec["max_identity_err"] < 1e-12
+
+
+
 
