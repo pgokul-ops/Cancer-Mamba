@@ -126,3 +126,44 @@ def test_vae2d_diffusion_and_flow_math(tmp_path: Path):
     gt.fit(DataLoader(ds_z, batch_size=2), max_steps=1, checkpoint_path=fckpt)
     assert gt.fit(DataLoader(ds_z, batch_size=2), max_steps=2, checkpoint_path=fckpt)["steps"] == 2
 
+
+def test_hierarchical_mamba_2d_shapes_windows_grads_and_resume(tmp_path: Path):
+    from src.models.hierarchical_mamba_2d import HierarchicalMamba2D, window_partition2d, window_reverse2d
+
+    # 1. Exact window partition/reverse round-trip and token order
+    grid = torch.arange(2 * 28 * 28 * 4, dtype=torch.float32).reshape(2, 28, 28, 4)
+    wins, gw = window_partition2d(grid, window_size=2)
+    assert wins.shape == (2 * 196, 4, 4) and gw == (14, 14)
+    # First window of batch 0 must hold top-left 2x2 tokens in row-major order
+    assert torch.equal(wins[0, 0], grid[0, 0, 0])
+    assert torch.equal(wins[0, 1], grid[0, 0, 1])
+    assert torch.equal(wins[0, 2], grid[0, 1, 0])
+    assert torch.equal(wins[0, 3], grid[0, 1, 1])
+    rev = window_reverse2d(wins, window_size=2, grid_windows=gw, b=2, orig_shape=(28, 28))
+    assert torch.equal(rev, grid)
+
+    # 2. Forward shapes & finite non-zero gradients
+    model = HierarchicalMamba2D(in_channels=1, num_classes=5)
+    x = torch.rand(4, 1, 224, 224)
+    y = torch.tensor([0, 1, 2, 3])
+    g = model.patch_embed(x, return_grid=True)
+    assert g.shape == (4, 28, 28, 128)
+    reg = model.token_reduction(model.local_stage(g))
+    assert reg.shape == (4, 196, 128)
+    logits = model(x)
+    assert logits.shape == (4, 5)
+    loss = torch.nn.functional.cross_entropy(logits, y)
+    loss.backward()
+    grad_norm = sum(float(p.grad.abs().sum()) for p in model.parameters() if p.grad is not None)
+    assert np.isfinite(grad_norm) and grad_norm > 0.0
+
+    # 3. Checkpoint resume via OVTrainer2D
+    ds = UltrasoundTensorDataset(x, y.tolist(), [f"id_{i}" for i in range(4)], [f"fam_{i}" for i in range(4)])
+    sampler = ResumableShuffleSampler(len(ds), base_seed=42)
+    loader = DataLoader(ds, batch_size=2, sampler=sampler)
+    tr = OVTrainer2D(model, device=torch.device("cpu"), lr=1e-3 if False else 0.001, use_amp=False) if False else OVTrainer2D(model, device=torch.device("cpu"), learning_rate=0.001, weight_decay=0.0001, use_amp=False)
+    ckpt = tmp_path / "mamba2d.pt"
+    assert tr.fit(loader, max_optimizer_steps=1, checkpoint_path=ckpt, resume=False)["optimizer_steps"] == 1
+    assert tr.fit(loader, max_optimizer_steps=2, checkpoint_path=ckpt, resume=True)["optimizer_steps"] == 2
+
+
