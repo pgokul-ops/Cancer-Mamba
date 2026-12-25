@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ov-augment-us"
+version = "0.1.0"
+description = "OV-Augment-US: Conventional and Generative Data Augmentation for 5-Class Ovarian Ultrasound Classification"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pandas",
+    "pillow",
+    "scikit-learn",
+    "scipy",
+    "matplotlib",
+    "torch",
+    "torchvision",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*", "scripts*"]
+

@@ -1,0 +1,28 @@
+# Data and raw images (never commit)
+data/raw/
+data/processed/
+dist/
+runs/
+*.pt
+*.pth
+*.tar.gz
+*.sha256
+
+# Credentials and local env
+.env
+.env.*
+*.pem
+*.key
+*credentials*
+*token*
+~/.config/colab-cli/*
+
+# Python / IDE
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.DS_Store
+
