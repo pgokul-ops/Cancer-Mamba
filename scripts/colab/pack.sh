@@ -23,7 +23,8 @@ tar -czf "${CODE_TAR}" \
 
 tar -czf "${DATA_TAR}" \
     data/processed/images_224_u8.pt \
-    data/splits/manifest_us_v1.json
+    data/splits/manifest_us_v1.json \
+    data/splits/manifest_us_v2.json
 
 (cd "${OUT_DIR}" && sha256sum "$(basename "${CODE_TAR}")" > "$(basename "${CODE_TAR}").sha256" && sha256sum "$(basename "${DATA_TAR}")" > "$(basename "${DATA_TAR}").sha256")
 ls -lh "${CODE_TAR}" "${DATA_TAR}"
