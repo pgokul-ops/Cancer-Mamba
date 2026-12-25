@@ -545,5 +545,53 @@ def test_phase10c_vectorized_auc_bootstrap_and_fold_decomposition():
     assert dec["max_identity_err"] < 1e-12
 
 
+def test_phase10f_foreground_features_and_unseen_category_handling():
+    import numpy as np
+    import pandas as pd
+    from scripts.experiments.run_phase10f import (
+        M1_CAT_COLS,
+        M1_NUM_COLS,
+        extract_foreground_image_features,
+        fit_eval_oof,
+    )
+
+    # 1. Foreground features ignore zero-padding size
+    v_small_pad = np.zeros((80, 80, 80), dtype=np.float32)
+    v_large_pad = np.zeros((80, 80, 80), dtype=np.float32)
+    patch = np.linspace(0.2, 0.8, 20 * 20 * 20, dtype=np.float32).reshape(20, 20, 20)
+    v_small_pad[30:50, 30:50, 30:50] = patch
+    v_large_pad[10:30, 10:30, 10:30] = patch
+    f1 = extract_foreground_image_features(v_small_pad)
+    f2 = extract_foreground_image_features(v_large_pad)
+    assert abs(f1["fg_mean"] - f2["fg_mean"]) < 1e-6
+    assert abs(f1["fg_std"] - f2["fg_std"]) < 1e-6
+
+    # 2. Unseen category in eval fold does not crash pipeline
+    rows = []
+    for f in range(5):
+        for i in range(6):
+            rows.append({
+                "anon_pid": f"P{f*6+i:03d}",
+                "patient_id": f"TCGA-{f:02d}-{i:02d}",
+                "fold": f,
+                "true_label": i % 2,
+                "pixel_spacing_x_mm": 0.75 + 0.05 * i,
+                "dz_median_mm": 5.0,
+                "z_span_mm": 400.0,
+                "n_slices": 80.0,
+                "eff_iso_mm": 5.0,
+                "pad_frac_80cube": 0.6,
+                "series_count": 1.0,
+                "any_repaired_stack": 0.0,
+                "contrast_recorded": 1.0,
+                "manufacturer": "UNSEEN_MFR" if (f == 0 and i == 0) else "GE",
+                "kernel": "STANDARD",
+            })
+    df = pd.DataFrame(rows)
+    oof = fit_eval_oof(df, None, M1_NUM_COLS, M1_CAT_COLS, is_m0=False)
+    assert len(oof) == 30 and oof["predicted_prob"].notna().all()
+
+
+
 
 
