@@ -1,112 +1,28 @@
-# ============================================================
-#  Cancer-Mamba — ML Training Pipeline .gitignore
-# ============================================================
-
-# ── Data & Datasets ─────────────────────────────────────────
-DATA/
+# Data and raw images (never commit)
+data/raw/
 data/processed/
-!data/processed/patient_index.json
-data/processed_mri_exploratory/
-!data/manifests/
-!data/splits/
-!datasets/
-!models/
-raw/
-processed/
-interim/
-external/
-*.csv
-*.tsv
-*.parquet
-*.feather
-*.h5
-*.hdf5
-*.pkl
-*.pickle
-*.npy
-*.npz
-*.mat
-
-# ── Model Checkpoints & Weights ─────────────────────────────
-checkpoints/
-weights/
-saved_models/
-*.pth
-*.pt
-*.ckpt
-*.safetensors
-*.bin
-*.onnx
-*.pb
-*.tflite
-*.keras
-
-# ── Experiment Tracking & Logs ──────────────────────────────
-logs/
-runs/
-outputs/
-results/
-wandb/
-mlruns/
-mlartifacts/
-tensorboard/
-tb_logs/
-lightning_logs/
-*.log
-*.out
-
-# ── Python Cache & Build Artifacts ──────────────────────────
-__pycache__/
-*.py[cod]
-*$py.class
-.cache/
-.mypy_cache/
-.pytest_cache/
-.hypothesis/
-*.egg-info/
 dist/
-build/
-*.egg
+runs/
+*.pt
+*.pth
+*.tar.gz
+*.sha256
 
-# ── Virtual Environments ─────────────────────────────────────
-venv/
-env/
-.venv/
-.env/
-ENV/
-env.bak/
-venv.bak/
-conda-env/
-.conda/
-
-# ── Jupyter Notebooks ────────────────────────────────────────
-.ipynb_checkpoints/
-
-# ── IDE & Editor ─────────────────────────────────────────────
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-.DS_Store
-Thumbs.db
-
-# ── Environment Variables & Secrets ─────────────────────────
+# Credentials and local env
 .env
 .env.*
 *.pem
 *.key
-secrets.yaml
-secrets.json
+*credentials*
+*token*
+~/.config/colab-cli/*
 
-# ── Docker ───────────────────────────────────────────────────
-docker-compose.override.yml
+# Python / IDE
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.DS_Store
 
-# ── Profiling & Benchmarking ─────────────────────────────────
-*.prof
-*.lprof
-profile_output/
-
-# ── Hydra / Config Overrides ─────────────────────────────────
-multirun/
-.hydra/
