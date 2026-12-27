@@ -167,3 +167,130 @@ def test_hierarchical_mamba_2d_shapes_windows_grads_and_resume(tmp_path: Path):
     assert tr.fit(loader, max_optimizer_steps=2, checkpoint_path=ckpt, resume=True)["optimizer_steps"] == 2
 
 
+def test_flat_mamba_2d_and_hierarchical_variants_and_partial_windows(tmp_path: Path):
+    from src.models.flat_mamba_2d import FlatMamba2D
+    from src.models.hierarchical_mamba_2d import HierarchicalMamba2D
+
+    x = torch.rand(2, 1, 224, 224)
+    y = torch.tensor([0, 2])
+
+    # 1. FlatMamba2D: 784 raster tokens, gradients, checkpoint resume
+    flat = FlatMamba2D(in_channels=1, num_classes=5, d_model=64, n_layers=2, patch_size=16)  # fast shape/grad check
+    flat_full = FlatMamba2D(in_channels=1, num_classes=5, d_model=128, n_layers=4, patch_size=8)
+    assert flat_full.num_patches == 784
+    logits_f = flat(x)
+    assert logits_f.shape == (2, 5)
+    torch.nn.functional.cross_entropy(logits_f, y).backward()
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in flat.parameters())
+
+    ds = UltrasoundTensorDataset(x, y.tolist(), ["id_0", "id_1"], ["fam_0", "fam_1"])
+    loader = DataLoader(ds, batch_size=2, sampler=ResumableShuffleSampler(len(ds), base_seed=42))
+    tr = OVTrainer2D(flat, device=torch.device("cpu"), learning_rate=0.001, weight_decay=0.0001, use_amp=False)
+    ckpt = tmp_path / "flat2d.pt"
+    assert tr.fit(loader, max_optimizer_steps=1, checkpoint_path=ckpt, resume=False)["optimizer_steps"] == 1
+    assert tr.fit(loader, max_optimizer_steps=2, checkpoint_path=ckpt, resume=True)["optimizer_steps"] == 2
+
+    # 2. All 8 HierarchicalMamba2D axis configs produce valid (2, 5) logits & finite gradients
+    variant_kwargs = [
+        {"window_size": 1},
+        {"window_size": 5},
+        {"window_size": 10},
+        {"patch_size": 4},
+        {"patch_size": 16},
+        {"d_model": 64},
+        {"d_model": 96},
+        {"token_reduction": "mean_pool"},
+    ]
+    for kw in variant_kwargs:
+        m = HierarchicalMamba2D(in_channels=1, num_classes=5, **kw)
+        m.eval()
+        out = m(x)
+        assert out.shape == (2, 5) and torch.isfinite(out).all(), f"Failed shape/finite for {kw}"
+        m.train()
+        loss = torch.nn.functional.cross_entropy(m(x), y)
+        loss.backward()
+        gn = sum(float(p.grad.abs().sum()) for p in m.parameters() if p.grad is not None)
+        assert np.isfinite(gn) and gn > 0.0, f"Failed grad for {kw}"
+
+    # 3. Partial edge window valid-token reference test for w=5 and w=10 on 28x28
+    for w in (5, 10):
+        m = HierarchicalMamba2D(in_channels=1, num_classes=5, window_size=w, d_model=32, local_layers=1, global_layers=1)
+        m.eval()
+        grid = torch.randn(2, 28, 28, 32)
+        with torch.no_grad():
+            actual_local = m.local_stage(grid)
+            actual_proj = m.token_reduction(actual_local)
+
+            # Explicit valid-token-only reference loop over every (wy, wx) window
+            ref_local = torch.empty_like(grid)
+            ref_wins = []
+            sy = (28 + w - 1) // w
+            sx = (28 + w - 1) // w
+            for wy in range(sy):
+                ys, ye = wy * w, min((wy + 1) * w, 28)
+                for wx in range(sx):
+                    xs, xe = wx * w, min((wx + 1) * w, 28)
+                    valid_tok = grid[:, ys:ye, xs:xe, :].reshape(2, (ye - ys) * (xe - xs), 32)
+                    for layer in m.local_stage.layers:
+                        valid_tok = layer(valid_tok)
+                    patch_out = valid_tok.view(2, ye - ys, xe - xs, 32)
+                    ref_local[:, ys:ye, xs:xe, :] = patch_out
+                    # Pad only AFTER local scan with exact zeros for learned_proj reference
+                    padded_win = torch.zeros(2, w, w, 32)
+                    padded_win[:, : ye - ys, : xe - xs, :] = patch_out
+                    ref_wins.append(m.token_reduction.proj(padded_win.reshape(2, w * w * 32)))
+            ref_proj = torch.stack(ref_wins, dim=1)
+            assert torch.allclose(actual_local, ref_local, atol=1e-5), f"Local mismatch for w={w}"
+            assert torch.allclose(actual_proj, ref_proj, atol=1e-5), f"Learned proj mismatch for w={w}"
+
+            # Also verify mean_pool at borders matches valid-token mean (no zero-padding dilution)
+            from src.models.hierarchical_mamba_2d import TokenReduction2D
+            tr_mean = TokenReduction2D(d_model=32, window_size=w, method="mean_pool")
+            actual_mean = tr_mean(actual_local)
+            ref_means = []
+            for wy in range(sy):
+                ys, ye = wy * w, min((wy + 1) * w, 28)
+                for wx in range(sx):
+                    xs, xe = wx * w, min((wx + 1) * w, 28)
+                    ref_means.append(actual_local[:, ys:ye, xs:xe, :].mean(dim=(1, 2)))
+            assert torch.allclose(actual_mean, torch.stack(ref_means, dim=1), atol=1e-5), f"Mean pool mismatch for w={w}"
+
+
+def test_masked_autoencoders_and_backbone_transfer():
+    from src.models.classifiers_2d import TinyCNN2D
+    from src.models.hierarchical_mamba_2d import HierarchicalMamba2D
+    from src.pretraining.masked_ae_2d import (
+        HierarchicalMambaMAE2D,
+        TinyCNN2DAutoencoder,
+        load_pretrained_backbone_weights,
+    )
+
+    x = torch.rand(2, 1, 224, 224)
+
+    mae = HierarchicalMambaMAE2D(d_model=32, d_dec=16, patch_size=8, window_size=2, local_layers=1, global_layers=1)
+    out_m = mae(x)
+    assert out_m["recon_image"].shape == (2, 1, 224, 224)
+    assert out_m["mask"].shape == (2, 784)
+    assert torch.isfinite(out_m["loss"])
+    out_m["loss"].backward()
+
+    m_down = HierarchicalMamba2D(in_channels=1, num_classes=5, d_model=32, patch_size=8, window_size=2, local_layers=1, global_layers=1)
+    head_before = m_down.classifier[0].weight.detach().clone()
+    load_pretrained_backbone_weights(m_down, mae.encoder.state_dict(), arch_family="mamba")
+    assert torch.equal(m_down.patch_embed.proj.weight, mae.encoder.patch_embed.proj.weight)
+    assert torch.equal(m_down.classifier[0].weight, head_before)
+
+    cnn_ae = TinyCNN2DAutoencoder()
+    out_c = cnn_ae(x)
+    assert out_c["recon_image"].shape == (2, 1, 224, 224)
+    assert torch.isfinite(out_c["loss"])
+    out_c["loss"].backward()
+
+    c_down = TinyCNN2D(in_channels=1, num_classes=5)
+    c_head_before = c_down.classifier[2].weight.detach().clone()
+    load_pretrained_backbone_weights(c_down, cnn_ae.encoder.state_dict(), arch_family="cnn")
+    assert torch.equal(c_down.features[0].weight, cnn_ae.encoder.features[0].weight)
+    assert torch.equal(c_down.classifier[2].weight, c_head_before)
+
+
+

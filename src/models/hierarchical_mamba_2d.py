@@ -256,11 +256,43 @@ class LocalWindowedMamba2D(nn.Module):
         ])
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        b, gy, gx, _ = x.shape
-        windows, grid_w = window_partition2d(x, self.window_size)
-        for layer in self.layers:
-            windows = layer(windows)
-        return window_reverse2d(windows, self.window_size, grid_w, b, orig_shape=(gy, gx))
+        b, gy, gx, c = x.shape
+        w = self.window_size
+        if gy % w == 0 and gx % w == 0:
+            windows, grid_w = window_partition2d(x, w)
+            for layer in self.layers:
+                windows = layer(windows)
+            return window_reverse2d(windows, w, grid_w, b, orig_shape=(gy, gx))
+
+        # Handle partial edge windows without padding tokens entering conv1d or selective scan.
+        # Each rectangular sub-grid (interior, bottom edge, right edge, bottom-right corner)
+        # has uniform valid window dimensions (wh, ww) and preserves exact raster order.
+        y_full, y_rem = (gy // w) * w, gy % w
+        x_full, x_rem = (gx // w) * w, gx % w
+        y_ranges = ([(0, y_full, w)] if y_full > 0 else []) + ([(y_full, gy, y_rem)] if y_rem > 0 else [])
+        x_ranges = ([(0, x_full, w)] if x_full > 0 else []) + ([(x_full, gx, x_rem)] if x_rem > 0 else [])
+
+        out = torch.empty_like(x)
+        for ys, ye, wh in y_ranges:
+            nwy = (ye - ys) // wh
+            for xs, xe, ww in x_ranges:
+                nwx = (xe - xs) // ww
+                sub = x[:, ys:ye, xs:xe, :]
+                win = (
+                    sub.view(b, nwy, wh, nwx, ww, c)
+                    .permute(0, 1, 3, 2, 4, 5)
+                    .contiguous()
+                    .view(b * nwy * nwx, wh * ww, c)
+                )
+                for layer in self.layers:
+                    win = layer(win)
+                out[:, ys:ye, xs:xe, :] = (
+                    win.view(b, nwy, nwx, wh, ww, c)
+                    .permute(0, 1, 3, 2, 4, 5)
+                    .contiguous()
+                    .view(b, ye - ys, xe - xs, c)
+                )
+        return out
 
 
 class TokenReduction2D(nn.Module):
@@ -280,13 +312,20 @@ class TokenReduction2D(nn.Module):
             self.proj = nn.Identity()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        b = x.shape[0]
-        windows, grid_w = window_partition2d(x, self.window_size)
+        b, gy, gx, _ = x.shape
+        w = self.window_size
+        windows, grid_w = window_partition2d(x, w)
         nw = grid_w[0] * grid_w[1]
         windows = windows.view(b, nw, self.window_tokens, self.d_model)
         if self.method == "learned_proj":
+            # window_partition2d pads with 0.0; invalid token slots are strictly zero and contribute 0.
             return self.proj(windows.reshape(b, nw, self.window_tokens * self.d_model))
-        return self.proj(windows.mean(dim=2))
+        if gy % w == 0 and gx % w == 0:
+            return self.proj(windows.mean(dim=2))
+        valid_grid = torch.ones(1, gy, gx, 1, device=x.device, dtype=x.dtype)
+        valid_win, _ = window_partition2d(valid_grid, w)
+        counts = valid_win.view(1, nw, self.window_tokens, 1).sum(dim=2).clamp(min=1.0)
+        return self.proj(windows.sum(dim=2) / counts)
 
 
 class GlobalMamba(nn.Module):
